@@ -5,13 +5,15 @@ import { Platform, Pressable, RefreshControl, SectionList, Text, View } from 're
 import type { GroupSummary } from '@/api/types';
 import { alert } from '@/lib/dialog';
 import { renderEmoji } from '@/lib/emoji';
+import { tapLongPress, tapSelect } from '@/lib/haptics';
+import { stripFormatting } from '@/lib/richText';
 import { dmPartner, groupTitle, relativeTime } from '@/lib/format';
 import { useAccount } from '@/state/auth';
 import { usePins } from '@/state/pins';
 import { usePlayerNames } from '@/state/players';
 import { PREFS, usePref } from '@/state/prefs';
 import { useSocial } from '@/state/social';
-import { Avatar, Badge, EmptyState, ErrorBanner, GroupAvatar, ripple, Row } from '@/ui/components';
+import { Avatar, Badge, EmptyState, ErrorBanner, Field, GroupAvatar, ripple, Row } from '@/ui/components';
 import { makeStyles, radius, spacing, type, useTheme } from '@/ui/theme';
 
 type SectionKey = 'pinned' | 'dm' | 'group' | 'party' | 'all' | 'special';
@@ -55,6 +57,8 @@ export default function ChatsScreen() {
   const [collapsed, setCollapsed] = usePref<SectionKey[]>(PREFS.collapsedSections, NONE_COLLAPSED);
   const [replyFilter, setReplyFilter] = useState<ReplyFilter>('all');
   const [unreadOnly, setUnreadOnly] = usePref(PREFS.specialUnreadOnly, false);
+  const [query, setQuery] = useState('');
+  const needle = query.trim().toLowerCase();
   const chooseReplyFilter = (filter: ReplyFilter) => {
     setReplyFilter(filter);
     if (filter !== 'all') void social.scanReplies();
@@ -64,7 +68,7 @@ export default function ChatsScreen() {
     const last = g.last_message;
     if (!last) return 'No messages yet';
     const who = last.sender.toLowerCase() === me.toLowerCase() ? 'You' : name(last.sender);
-    const body = last.content ? renderEmoji(last.content) : 'World invite';
+    const body = last.content ? stripFormatting(renderEmoji(last.content)) : 'World invite';
     // Special Chat members are just you and staff, so a last message from you means it's their turn.
     // (Answering as staff it's the other way round; the server says which.)
     if (g.special && social.specialTarget) return g.awaiting_reply ? `Awaiting your reply · ${body}` : `${who}: ${body}`;
@@ -85,6 +89,16 @@ export default function ChatsScreen() {
     const special: ChatSection[] = specials.length
       ? [{ key: 'special', title: 'Special Chat', all: specials, data: collapsed.includes('special') ? [] : shownSpecials }]
       : [];
+    if (needle) {
+      // Searching: one flat list of every chat whose name, members or last message match.
+      const matches = social.groups.filter(
+        (g) =>
+          groupTitle(g, me, name).toLowerCase().includes(needle) ||
+          g.members.some((m) => m.toLowerCase() !== me.toLowerCase() && name(m).toLowerCase().includes(needle)) ||
+          (g.last_message?.content ?? '').toLowerCase().includes(needle),
+      );
+      return [{ key: 'all', title: '', all: matches, data: matches }];
+    }
     const mine = social.groups.filter((g) => !apart(g));
     const pinned = mine.filter((g) => pins.pinned.has(g.id));
     const rest = mine.filter((g) => !pins.pinned.has(g.id));
@@ -100,13 +114,17 @@ export default function ChatsScreen() {
       ...TYPE_SECTIONS.map((s) => make(s.key, s.title, rest.filter((g) => g.kind === s.key))),
       ...special,
     ].filter((s) => s.all.length > 0);
-  }, [social.groups, social.specialTarget, social.responded, replyFilter, unreadOnly, pins.pinned, bySection, collapsed]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [social.groups, social.specialTarget, social.responded, replyFilter, unreadOnly, pins.pinned, bySection, collapsed, needle, name, me]);
 
-  const toggleSection = (key: SectionKey) =>
+  const toggleSection = (key: SectionKey) => {
+    tapSelect();
     setCollapsed(collapsed.includes(key) ? collapsed.filter((k) => k !== key) : [...collapsed, key]);
+  };
 
   const actions = (g: GroupSummary) => {
     const pinned = pins.isPinned(g.id);
+    tapLongPress();
     alert(groupTitle(g, me, name), undefined, [
       { text: pinned ? 'Unpin' : 'Pin to top', onPress: () => pins.toggle(g.id) },
       { text: 'Cancel', style: 'cancel' },
@@ -117,6 +135,24 @@ export default function ChatsScreen() {
     <View style={{ flex: 1 }}>
       {social.error && <ErrorBanner message={social.error} onRetry={social.refreshGroups} />}
       {social.delegations.length > 0 && <ChatAsPicker />}
+      <View style={styles.search}>
+        <Field
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Search chats"
+          accessibilityLabel="Search chats"
+          autoCapitalize="none"
+          autoCorrect={false}
+          returnKeyType="search"
+          clearButtonMode="while-editing"
+          style={{ flex: 1 }}
+        />
+        {!!query && (
+          <Pressable onPress={() => setQuery('')} accessibilityLabel="Clear search" hitSlop={8} style={styles.searchClear}>
+            <Ionicons name="close-circle" size={20} color={c.onSurfaceVariant} />
+          </Pressable>
+        )}
+      </View>
       <SectionList
         sections={sections}
         keyExtractor={(g) => String(g.id)}
@@ -133,9 +169,12 @@ export default function ChatsScreen() {
           />
         }
         onEndReached={social.loadMoreGroups}
+        keyboardShouldPersistTaps="handled"
         onEndReachedThreshold={0.4}
         ListEmptyComponent={
-          social.loading.groups || social.groups.length > 0 ? null : (
+          needle ? (
+            <EmptyState icon="search-outline" title="No chats match" detail={`Nothing found for "${query.trim()}".`} />
+          ) : social.loading.groups || social.groups.length > 0 ? null : (
             <EmptyState
               icon="chatbubbles-outline"
               title="No conversations yet"
@@ -321,6 +360,8 @@ function SectionToggle({
 
 const useStyles = makeStyles((c) => ({
   time: { color: c.onSurfaceVariant, ...type.labelSmall },
+  search: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.md, paddingTop: spacing.sm },
+  searchClear: { position: 'absolute', right: spacing.md + spacing.md, padding: 4 },
   unread: { width: 8, height: 8, borderRadius: 4, backgroundColor: c.primary },
   section: {
     flexDirection: 'row',

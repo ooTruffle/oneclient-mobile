@@ -1,7 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Platform, Pressable, Text, View, type AlertButton, type StyleProp, type ViewStyle } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { FlatList, Platform, Pressable, Text, View, type AlertButton, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 // React Native's own KeyboardAvoidingView doesn't move content on Android with
@@ -11,16 +11,23 @@ import { useHeaderHeight } from '@react-navigation/elements';
 import { plus } from '@/api/plus';
 import type { GroupMessage } from '@/api/types';
 import { Ionicons } from '@expo/vector-icons';
-import { describeLocation, dmPartner, groupTitle, timeLeft } from '@/lib/format';
+import { clockTime, dayLabel, describeLocation, dmPartner, groupTitle, timeLeft } from '@/lib/format';
+import { readCache, writeCacheSoon } from '@/lib/cache';
 import { alert } from '@/lib/dialog';
 import { renderEmoji } from '@/lib/emoji';
+import { tapLongPress } from '@/lib/haptics';
 import { errorMessage } from '@/lib/http';
+import { stripFormatting } from '@/lib/richText';
+import { useAccount } from '@/state/auth';
 import { outbox, useOutbox } from '@/state/outbox';
 import { requestNames, usePlayerNames } from '@/state/players';
 import { usePackets, useSocial } from '@/state/social';
-import { ChatNotice, Composer, MessageList, type ChatMessage } from '@/ui/chat';
-import { Avatar, ErrorBanner, GroupAvatar, IconButton } from '@/ui/components';
+import { ChatNotice, Composer, MessageList, type ChatMessage, type MessageListHandle } from '@/ui/chat';
+import { Avatar, Button, ErrorBanner, Field, GroupAvatar, IconButton, Row } from '@/ui/components';
 import { makeStyles, spacing, type, useTheme } from '@/ui/theme';
+
+/** How many of the newest messages are kept on the phone for the next time the chat opens. */
+const CACHED_MESSAGES = 50;
 
 const PAGE = 50;
 /** After a reconnect, fetch at most this many pages to fill in missed messages. */
@@ -93,6 +100,7 @@ export default function ChatScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const groupId = Number(id);
   const router = useRouter();
+  const account = useAccount();
   const social = useSocial();
   // Yourself, or the player you're chatting as ("Chat as").
   const me = social.selfId;
@@ -189,8 +197,20 @@ export default function ChatScreen() {
           const cutoff = oldestOf(fetched);
           setMessages((current) => current.filter((m) => m.id >= cutoff));
           setOlder({ loading: false, done: false });
+        } else if (page.length < PAGE) {
+          setOlder({ loading: false, done: true }); // reached the first message
         } else if (!catchUpFrom) {
-          setOlder({ loading: false, done: page.length < PAGE });
+          setOlder({ loading: false, done: false });
+        }
+        // Messages we had (e.g. from the cache) that the server no longer lists
+        // in the same range were deleted while we weren't looking.
+        if (fetched.length) {
+          const ids = new Set(fetched.map((m) => m.id));
+          const low = oldestOf(fetched);
+          const high = Math.max(...fetched.map((m) => m.id));
+          setMessages((current) => current.filter((m) => m.id < low || m.id > high || ids.has(m.id)));
+        } else {
+          setMessages([]);
         }
         merge(fetched.map(toChat));
         const newest = Math.max(0, ...fetched.map((m) => m.id));
@@ -204,9 +224,27 @@ export default function ChatScreen() {
     [groupId, merge, markRead],
   );
 
+  // Show what was cached last time straight away, then fetch from there to now.
+  const cacheKey = `chat.${groupId}`;
   useEffect(() => {
-    void load();
-  }, [load]);
+    let cancelled = false;
+    void readCache<ChatMessage[]>(account.id, cacheKey).then((cached) => {
+      if (cancelled) return;
+      const valid = Array.isArray(cached) ? cached.filter((m) => typeof m?.id === 'number' && !m.status) : [];
+      if (valid.length) {
+        merge(valid);
+        setLoading(false);
+      }
+      void load(valid.length ? Math.max(...valid.map((m) => m.id)) : undefined);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [account.id, cacheKey, load, merge]);
+
+  useEffect(() => {
+    if (messages.length) writeCacheSoon(account.id, cacheKey, () => messagesRef.current.slice(0, CACHED_MESSAGES));
+  }, [messages, account.id, cacheKey]);
 
   // Reload after a reconnect to catch messages missed while offline. Only on the
   // change to connected, not on mount (the load above already covers that).
@@ -346,9 +384,37 @@ export default function ChatScreen() {
     ...messages,
   ];
 
+  // Search through the messages loaded so far (the server has no search).
+  const listRef = useRef<MessageListHandle>(null);
+  const [searching, setSearching] = useState(false);
+  const [query, setQuery] = useState('');
+  const needle = query.trim().toLowerCase();
+  const results = useMemo(
+    () =>
+      needle
+        ? messages.filter(
+            (m) =>
+              stripFormatting(renderEmoji(m.content)).toLowerCase().includes(needle) ||
+              name(m.sender).toLowerCase().includes(needle),
+          )
+        : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [messages, needle],
+  );
+  const closeSearch = () => {
+    setSearching(false);
+    setQuery('');
+  };
+  const openResult = (message: ChatMessage) => {
+    closeSearch();
+    // After the message list is back on screen.
+    setTimeout(() => listRef.current?.jumpTo(message.id), 50);
+  };
+
   const onLongPress = (message: ChatMessage) => {
     if (message.status === 'failed') return onPressMessage(message);
     if (message.status) return;
+    tapLongPress();
     const mine = message.sender.toLowerCase() === me.toLowerCase();
     const isInvite = message.inviteStatus != null;
     const actions: AlertButton[] = [];
@@ -388,8 +454,10 @@ export default function ChatScreen() {
         options={{
           headerTitle: () => (
             <Pressable
-              disabled={!group || !shared}
-              onPress={() => router.push(`/group/${groupId}`)}
+              disabled={!group || (!shared && !partner)}
+              onPress={() => router.push(partner ? `/player/${partner}` : `/group/${groupId}`)}
+              accessibilityRole="button"
+              accessibilityLabel={partner ? `${title}'s profile` : `${title} info`}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 10, maxWidth: 240 }}
             >
               {partner ? <Avatar uuid={partner} size={32} online={social.isOnline(partner)} /> : <GroupAvatar size={32} icon={special ? 'star' : 'people'} />}
@@ -409,26 +477,97 @@ export default function ChatScreen() {
               </View>
             </Pressable>
           ),
-          headerRight: () =>
-            group && shared ? (
-              <IconButton icon="information-circle-outline" label="Group info" onPress={() => router.push(`/group/${groupId}`)} />
-            ) : null,
+          headerRight: () => (
+            <View style={{ flexDirection: 'row' }}>
+              <IconButton
+                icon={searching ? 'close' : 'search'}
+                label={searching ? 'Close search' : 'Search messages'}
+                onPress={() => (searching ? closeSearch() : setSearching(true))}
+              />
+              {group && shared && (
+                <IconButton icon="information-circle-outline" label="Group info" onPress={() => router.push(`/group/${groupId}`)} />
+              )}
+            </View>
+          ),
         }}
       />
       {error && <ErrorBanner message={error} onRetry={() => void load()} />}
-      <MessageList
-        messages={shown}
-        me={me}
-        name={name}
-        showSenders={shared}
-        onPress={onPressMessage}
-        onLongPress={onLongPress}
-        onLoadOlder={loadOlder}
-        loadingOlder={older.loading}
-        // Goes away on its own as soon as anyone sends something (including us, via the outbox).
-        empty={loading || error || pending.length ? undefined : <ChatNotice text="No messages yet. Say hello! 👋" />}
-      />
-      {locked && !editing ? (
+      {searching ? (
+        <View style={{ flex: 1 }}>
+          <View style={styles.searchBar}>
+            <Field
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search this chat"
+              autoFocus
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+              accessibilityLabel="Search this chat"
+              style={{ flex: 1 }}
+            />
+          </View>
+          <FlatList
+            data={results}
+            keyExtractor={(m) => String(m.id)}
+            keyboardShouldPersistTaps="handled"
+            ListHeaderComponent={
+              needle ? (
+                <Text style={styles.searchNote}>
+                  {results.length === 1 ? '1 match' : `${results.length} matches`} in the {messages.length} messages loaded
+                </Text>
+              ) : (
+                <Text style={styles.searchNote}>Searches the {messages.length} messages loaded on this phone.</Text>
+              )
+            }
+            ListFooterComponent={
+              !older.done && messages.length > 0 ? (
+                <View style={{ padding: spacing.lg, alignItems: 'center' }}>
+                  <Button
+                    title="Load older messages"
+                    icon="time-outline"
+                    variant="secondary"
+                    compact
+                    loading={older.loading}
+                    onPress={() => void loadOlder()}
+                  />
+                </View>
+              ) : null
+            }
+            renderItem={({ item }) => (
+              <Row
+                left={<Avatar uuid={item.sender} size={36} />}
+                title={item.sender.toLowerCase() === me.toLowerCase() ? 'You' : name(item.sender)}
+                subtitle={stripFormatting(renderEmoji(item.content)) || 'World invite'}
+                right={
+                  <Text style={styles.searchTime}>
+                    {dayLabel(item.sent_at)}
+                    {'\n'}
+                    {clockTime(item.sent_at)}
+                  </Text>
+                }
+                onPress={() => openResult(item)}
+              />
+            )}
+          />
+        </View>
+      ) : (
+        <MessageList
+          ref={listRef}
+          messages={shown}
+          me={me}
+          name={name}
+          showSenders={shared}
+          onPress={onPressMessage}
+          onLongPress={onLongPress}
+          onPressAvatar={(player) => router.push(`/player/${player}`)}
+          onLoadOlder={loadOlder}
+          loadingOlder={older.loading}
+          // Goes away on its own as soon as anyone sends something (including us, via the outbox).
+          empty={loading || error || pending.length ? undefined : <ChatNotice text="No messages yet. Say hello! 👋" />}
+        />
+      )}
+      {searching ? null : locked && !editing ? (
         <View style={[styles.notice, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
           <Ionicons name="time-outline" size={20} color={c.onSecondaryContainer} />
           <Text style={styles.noticeText}>
@@ -481,4 +620,7 @@ const useStyles = makeStyles((c) => ({
     backgroundColor: c.surfaceContainer,
   },
   hintText: { color: c.onSurfaceVariant, ...type.bodySmall, flex: 1 },
+  searchBar: { flexDirection: 'row', paddingHorizontal: spacing.md, paddingTop: spacing.sm },
+  searchNote: { color: c.onSurfaceVariant, ...type.bodySmall, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
+  searchTime: { color: c.onSurfaceVariant, ...type.labelSmall, textAlign: 'right' },
 }));

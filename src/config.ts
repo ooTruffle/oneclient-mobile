@@ -63,3 +63,13 @@ export const avatarUrls = (uuid: string, size = 64, texture?: string | null) => 
     `https://minotar.net/helm/${id}/${size}.png`,
   ];
 };
+
+/** Full-body skin renders, in the same order of preference as avatarUrls. */
+export const bodyUrls = (uuid: string, size = 256, texture?: string | null) => {
+  const id = uuid.replace(/-/g, '');
+  return [
+    ...(texture ? [`https://mc-heads.net/body/${texture}/${size}`] : []),
+    `https://mc-heads.net/body/${id}/${size}`,
+    `https://minotar.net/armor/body/${id}/${size}.png`,
+  ];
+};
