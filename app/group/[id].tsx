@@ -129,6 +129,7 @@ export default function GroupInfoScreen() {
             key={m}
             left={<Avatar uuid={m} size={40} online={isMe ? social.connected : social.isOnline(m)} />}
             title={isMe ? `${social.actAs ? name(m) : account.username} (you)` : name(m)}
+            onPress={isMe ? undefined : () => router.push(`/player/${m}`)}
             right={
               !isMe && editable ? (
                 <IconButton

@@ -1,4 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
+import { clearCache } from '@/lib/cache';
 import { Platform } from 'react-native';
 import type { AccountSummary, MinecraftAccount, PolyToken } from './types';
 
@@ -105,6 +106,8 @@ export async function saveAccount(account: MinecraftAccount): Promise<AccountSum
 /** Deletes an account's tokens and drops it from the list. */
 export async function removeAccount(id: string): Promise<AccountSummary[]> {
   await Promise.all(Object.values(keysFor(id)).map((key) => store.deleteItemAsync(key, OPTIONS)));
+  // Cached chats and friends go with the account.
+  await clearCache(id);
   const list = parse<AccountSummary[]>(await store.getItemAsync(LIST_KEY, OPTIONS)) ?? [];
   const next = list.filter((a) => a.id !== id);
   await store.setItemAsync(LIST_KEY, JSON.stringify(next), OPTIONS);

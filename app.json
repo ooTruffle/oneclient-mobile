@@ -16,7 +16,7 @@
     },
     "android": {
       "package": "org.polyfrost.oneclient.mobile",
-      "versionCode": 19,
+      "versionCode": 30,
       "edgeToEdgeEnabled": true,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",

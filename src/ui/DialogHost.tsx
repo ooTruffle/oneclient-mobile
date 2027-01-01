@@ -1,5 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { Animated, Easing, Modal, Platform, Pressable, ScrollView, Text, View, type AlertButton } from 'react-native';
+import { Animated, Easing, Modal, Platform, Pressable, ScrollView, Text, View, useWindowDimensions, type AlertButton } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { dialogStore, type DialogRequest } from '@/lib/dialog';
 import { ripple } from './components';
@@ -71,6 +71,7 @@ function M3Sheet({ request }: { request: DialogRequest }) {
   const c = useTheme();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
   const cancel = cancelOf(request);
   const actions = request.buttons.filter((b) => b !== cancel);
   const slide = useRef(new Animated.Value(0)).current;
@@ -101,20 +102,22 @@ function M3Sheet({ request }: { request: DialogRequest }) {
             <Text style={styles.sheetTitle} numberOfLines={2}>
               {request.title}
             </Text>
-            {actions.map((b, i) => (
-              <Pressable
-                key={`${b.text}:${i}`}
-                accessibilityRole="button"
-                onPress={() => choose(request, b)}
-                android_ripple={ripple(c.onSurface)}
-                style={({ pressed }) => [
-                  styles.sheetItem,
-                  pressed && Platform.OS !== 'android' && { backgroundColor: withAlpha(c.onSurface, 0.08) },
-                ]}
-              >
-                <Text style={[styles.sheetItemText, b.style === 'destructive' && { color: c.error }]}>{b.text}</Text>
-              </Pressable>
-            ))}
+            <ScrollView style={{ maxHeight: height * 0.55 }} bounces={false} keyboardShouldPersistTaps="handled">
+              {actions.map((b, i) => (
+                <Pressable
+                  key={`${b.text}:${i}`}
+                  accessibilityRole="button"
+                  onPress={() => choose(request, b)}
+                  android_ripple={ripple(c.onSurface)}
+                  style={({ pressed }) => [
+                    styles.sheetItem,
+                    pressed && Platform.OS !== 'android' && { backgroundColor: withAlpha(c.onSurface, 0.08) },
+                  ]}
+                >
+                  <Text style={[styles.sheetItemText, b.style === 'destructive' && { color: c.error }]}>{b.text}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
           </Pressable>
         </Animated.View>
       </Pressable>

@@ -8,7 +8,16 @@ import { ACT_AS_HEADER, chatIdentity } from '@/state/chatIdentity';
 import { CURSOR_PAGE_SIZE, MAX_RESOLVE_BATCH, PLUS_API_URL } from '@/config';
 import { AccountChangedError, fetchWithTimeout, HttpError, readJson, withQuery } from '@/lib/http';
 import type {
+  ApplyOutfitResult,
   BlockedPlayer,
+  BodySlot,
+  DiscoveredBonus,
+  LibrarySkin,
+  Outfit,
+  OutfitList,
+  PlayerCosmetics,
+  SkinLibrary,
+  SkinModel,
   CursorPage,
   Friend,
   FriendRequest,
@@ -196,6 +205,42 @@ export const plus = {
     await readJson<void>(res);
   },
 
+  // Wardrobe: skin library. Skins are Mojang textures; wearing one is a Mojang call (api/mojang.ts).
+  skins: () => request<SkinLibrary>('GET', '/skins'),
+  /** Returns the existing entry when the texture is already in the library. */
+  addSkin: (textureHash: string, model: SkinModel, name?: string) =>
+    request<LibrarySkin>('POST', '/skins', { body: { texture_hash: textureHash, model, name } }),
+  updateSkin: (id: number, changes: { name?: string; favorite?: boolean; model?: SkinModel }) =>
+    request<LibrarySkin>('PATCH', `/skins/${id}`, { body: changes }),
+  deleteSkin: (id: number) => request<void>('DELETE', `/skins/${id}`),
+
+  // Wardrobe: outfits (skin + Mojang cape + cosmetics + particle colour).
+  outfits: () => request<OutfitList>('GET', '/outfits'),
+  /** Saves the equipped cosmetics plus the given skin and cape as a new, active outfit. */
+  createOutfit: (outfit: { name?: string; skin_id?: number | null; mojang_cape_id?: string | null }) =>
+    request<Outfit>('POST', '/outfits', { body: outfit }),
+  /** Omitted fields stay; null clears `skin_id` / `mojang_cape_id`. */
+  updateOutfit: (
+    id: number,
+    changes: {
+      name?: string;
+      favorite?: boolean;
+      skin_id?: number | null;
+      mojang_cape_id?: string | null;
+      blank?: false;
+    },
+  ) => request<Outfit>('PATCH', `/outfits/${id}`, { body: changes }),
+  deleteOutfit: (id: number) => request<void>('DELETE', `/outfits/${id}`),
+  /** Equips the outfit's cosmetics; the caller puts on its skin and cape with Mojang. */
+  applyOutfit: (id: number) => request<ApplyOutfitResult>('POST', `/outfits/${id}/apply`),
+
+  // Wardrobe: cosmetics.
+  myCosmetics: () => request<PlayerCosmetics>('GET', '/cosmetics/player'),
+  /** Slot → variant id to equip, or null to take it off. Slots left out don't change. */
+  equip: (equipped: Partial<Record<BodySlot, number | null>>) =>
+    request<void>('PUT', '/cosmetics/player', { body: { equipped } }),
+  discoveredBonuses: () => request<DiscoveredBonus[]>('GET', '/bonuses/discovered'),
+
   // Players
   async resolvePlayers(ids: string[]): Promise<ResolvedPlayer[]> {
     const out: ResolvedPlayer[] = [];
@@ -214,4 +259,5 @@ export const plus = {
       throw err;
     }
   },
+
 };

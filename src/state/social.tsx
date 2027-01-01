@@ -27,13 +27,14 @@ import type {
   PlayerStatus,
   WorldInvite,
 } from '@/api/types';
+import { cancelCacheWrites, readCache, writeCacheSoon } from '@/lib/cache';
 import { AccountChangedError, errorMessage } from '@/lib/http';
 import { setActiveChat } from '@/notifications';
 import { useAuth } from './auth';
 import { chatIdentity, useChatIdentity } from './chatIdentity';
 import { PREFS, usePref } from './prefs';
 import { outbox } from './outbox';
-import { clearNames, rememberName, requestNames } from './players';
+import { allNames, clearNames, loadNicknames, rememberName, requestNames, seedNames } from './players';
 
 interface SocialState {
   connected: boolean;
@@ -147,6 +148,18 @@ const PARTY_LEFT_NOTICE: Record<string, string> = {
   expired: 'Your party expired.',
 };
 
+/** What's saved on the phone so the next launch opens with content (see lib/cache). */
+interface Snapshot {
+  v: 1;
+  groups: GroupSummary[];
+  friends: Friend[];
+  incoming: FriendRequest[];
+  outgoing: FriendRequest[];
+  blocked: BlockedPlayer[];
+  names: Record<string, string>;
+}
+const SNAPSHOT_KEY = 'social';
+
 const pending = <T extends { status?: string }>(items: T[]) =>
   items.filter((i) => !i.status || i.status === 'pending');
 
@@ -202,6 +215,8 @@ export function SocialProvider({ children }: { children: ReactNode }) {
   const { account } = useAuth();
   const [state, setState] = useState<SocialState>(initialState);
   const activeGroupRef = useRef<number | null>(null);
+  /** The server has answered since launch; the cached snapshot must not overwrite that. */
+  const freshRef = useRef({ roster: false, groups: false });
   const identity = useChatIdentity();
   const [specialFeatures] = usePref(PREFS.specialFeatures, true);
   // Switched off: back to yourself, like any other player.
@@ -246,6 +261,7 @@ export function SocialProvider({ children }: { children: ReactNode }) {
           const key = f.player.toLowerCase();
           if (!(key in presence)) presence[key] = !!f.online;
         }
+        freshRef.current.roster = true;
         return {
           friends,
           incoming,
@@ -277,6 +293,7 @@ export function SocialProvider({ children }: { children: ReactNode }) {
     try {
       const page = await plus.groupsPage();
       requestNames(page.items.flatMap((g) => g.members));
+      freshRef.current.groups = true;
       patch({ groups: sortGroups(page.items), groupsCursor: page.cursor ?? null, error: null });
       return page.items;
     } catch (err) {
@@ -565,6 +582,8 @@ export function SocialProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     // Signed out, or switched to another account: nothing of the old one may show.
     if (shownAccount.current !== (account?.id ?? null)) {
+      // A save still waiting would read the new account's state.
+      if (shownAccount.current) cancelCacheWrites(shownAccount.current);
       shownAccount.current = account?.id ?? null;
       plusSocket.stop();
       outbox.clear();
@@ -575,6 +594,31 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       activeGroupRef.current = null;
       setActiveChat(null);
       setState(initialState);
+      freshRef.current = { roster: false, groups: false };
+      void loadNicknames(account?.id ?? null);
+      if (account) {
+        const id = account.id;
+        // Show last launch's chats and friends at once; the server's answers replace them.
+        void readCache<Snapshot>(id, SNAPSHOT_KEY).then((snap) => {
+          if (!snap || snap.v !== 1 || shownAccount.current !== id) return;
+          seedNames(snap.names ?? {});
+          patch((s) => ({
+            ...(freshRef.current.groups || chatIdentity.actAs ? {} : { groups: sortGroups(snap.groups ?? []) }),
+            ...(freshRef.current.roster
+              ? {}
+              : {
+                  friends: snap.friends ?? [],
+                  incoming: snap.incoming ?? [],
+                  outgoing: snap.outgoing ?? [],
+                  blocked: snap.blocked ?? [],
+                  requestCounts:
+                    s.requestCounts.incoming || s.requestCounts.outgoing
+                      ? s.requestCounts
+                      : { incoming: snap.incoming?.length ?? 0, outgoing: snap.outgoing?.length ?? 0 },
+                }),
+          }));
+        });
+      }
     }
     if (!account) return;
     rememberName(account.id, account.username);
@@ -631,16 +675,39 @@ export function SocialProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (shownIdentity.current === identity.actAs) return;
     shownIdentity.current = identity.actAs;
+    if (account) cancelCacheWrites(account.id, SNAPSHOT_KEY);
     otherIdentityGroups.current.clear();
     scannedReplies.current.clear();
     activeGroupRef.current = null;
     setActiveChat(null);
+    freshRef.current.groups = false;
     patch({ groups: [], groupsCursor: null, activeGroupId: null, specialTarget: false, responded: [] });
     if (account) {
       void refreshGroups();
       void refreshSpecialStatus();
     }
   }, [identity.actAs, account, patch, refreshGroups, refreshSpecialStatus]);
+
+  // Keep the launch snapshot current. Only while chatting as yourself, and only
+  // once the server has answered, so a half-loaded state is never saved.
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  useEffect(() => {
+    if (!account || identity.actAs || !freshRef.current.groups || !freshRef.current.roster) return;
+    writeCacheSoon(account.id, SNAPSHOT_KEY, (): Snapshot => {
+      const s = stateRef.current;
+      return {
+        v: 1,
+        // The first pages are what shows on screen; older ones load on scroll as usual.
+        groups: s.groups.slice(0, 100),
+        friends: s.friends,
+        incoming: s.incoming,
+        outgoing: s.outgoing,
+        blocked: s.blocked,
+        names: allNames(),
+      };
+    });
+  }, [state.groups, state.friends, state.incoming, state.outgoing, state.blocked, account, identity.actAs]);
 
   // Watch presence of friends and DM partners.
   useEffect(() => {

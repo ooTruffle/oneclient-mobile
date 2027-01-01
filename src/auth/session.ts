@@ -11,6 +11,7 @@
 //     refreshing the Minecraft token from the Microsoft refresh token if needed.
 
 import { MC_TOKEN_REFRESH_MARGIN_MS, POLY_TOKEN_LIFETIME_MS } from '@/config';
+import { AccountChangedError } from '@/lib/http';
 import { refreshAccount } from './microsoft';
 import { JoinRejectedError, loginToPolyfrost } from './polyfrost';
 import * as storage from './storage';
@@ -160,6 +161,18 @@ class Session {
       this.inflight = { accountId: account.id, promise };
     }
     return this.inflight.promise;
+  }
+
+  /**
+   * The active account's Minecraft access token, for Minecraft services calls
+   * (skin and cape changes). Pass `force` after a 401 to refresh it.
+   */
+  async minecraftToken(force = false): Promise<string> {
+    const account = this.account;
+    if (!account) throw new AuthError('Not signed in.', true);
+    const fresh = await this.freshMinecraftAccount(account.id, force);
+    if (this.account?.id !== account.id) throw new AccountChangedError();
+    return fresh.accessToken;
   }
 
   private async login(accountId: string): Promise<string> {

@@ -113,6 +113,32 @@ function tone(hue: number, chroma: number, t: number): string {
   return toHex(lchToLinear(t, lo, hue));
 }
 
+/** WCAG contrast between two "#rrggbb" colours, 1 to 21. */
+function contrast(a: string, b: string): number {
+  const lum = (hex: string) => {
+    const n = parseInt(hex.slice(1), 16);
+    return 0.2126 * toLinear((n >> 16) & 255) + 0.7152 * toLinear((n >> 8) & 255) + 0.0722 * toLinear(n & 255);
+  };
+  const [x, y] = [lum(a), lum(b)];
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
+/** `color`, moved towards `text` (readable on `background`) only as far as needed to read it. */
+export function readableOn(color: string, background: string, text: string): string {
+  const [from, to] = [parseInt(color.slice(1), 16), parseInt(text.slice(1), 16)];
+  for (let step = 0; step < 10; step++) {
+    const mixed = `#${[16, 8, 0]
+      .map((shift) => {
+        const a = (from >> shift) & 255;
+        const b = (to >> shift) & 255;
+        return Math.round(a + ((b - a) * step) / 10).toString(16).padStart(2, '0');
+      })
+      .join('')}`;
+    if (contrast(mixed, background) >= 4.5) return mixed;
+  }
+  return text;
+}
+
 // --- Scheme -----------------------------------------------------------------
 
 function build(seed: string): Scheme {

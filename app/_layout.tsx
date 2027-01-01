@@ -56,8 +56,10 @@ function Gate() {
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="chat/[id]" options={{ title: '' }} />
         <Stack.Screen name="group/[id]" options={{ title: 'Group info', presentation: 'modal' }} />
+        <Stack.Screen name="player/[id]" options={{ title: 'Profile', presentation: 'modal' }} />
         <Stack.Screen name="new-group" options={{ title: 'New group', presentation: 'modal' }} />
         <Stack.Screen name="add-account" options={{ title: 'Add account', presentation: 'modal' }} />
+        <Stack.Screen name="wardrobe" options={{ title: 'Wardrobe' }} />
       </Stack.Protected>
       <Stack.Protected guard={!signedIn}>
         <Stack.Screen name="sign-in" options={{ headerShown: false }} />

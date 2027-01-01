@@ -8,7 +8,7 @@ import { useAccent } from './accent';
 import { schemeFor, type Scheme } from './scheme';
 
 export type { Scheme } from './scheme';
-export { withAlpha } from './scheme';
+export { readableOn, withAlpha } from './scheme';
 
 export function useTheme(): Scheme {
   return schemeFor(useAccent().seed);

@@ -1,12 +1,14 @@
 import { useRouter } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
-import { ActionSheetIOS, ActivityIndicator, FlatList, Platform, RefreshControl, StyleSheet, View } from 'react-native';
+import { ActionSheetIOS, ActivityIndicator, FlatList, Platform, Pressable, RefreshControl, SectionList, StyleSheet, View } from 'react-native';
+import type { Friend } from '@/api/types';
 import { plus } from '@/api/plus';
 import { alert } from '@/lib/dialog';
+import { tapLongPress } from '@/lib/haptics';
 import { errorMessage, HttpError } from '@/lib/http';
 import { describeLocation, relativeTime } from '@/lib/format';
 import { useAccount } from '@/state/auth';
-import { rememberName, usePlayerNames } from '@/state/players';
+import { nicknameOf, rememberName, usePlayerNames, useRealNames } from '@/state/players';
 import { useSocial } from '@/state/social';
 import { Avatar, Button, EmptyState, ErrorBanner, Field, IconButton, Row, SectionHeader, Segmented } from '@/ui/components';
 import { spacing, useTheme } from '@/ui/theme';
@@ -40,6 +42,7 @@ export default function FriendsScreen() {
   const account = useAccount();
   const social = useSocial();
   const name = usePlayerNames();
+  const real = useRealNames();
   const [tab, setTab] = useState<Tab>('friends');
   const [username, setUsername] = useState('');
   const [adding, setAdding] = useState(false);
@@ -105,9 +108,13 @@ export default function FriendsScreen() {
     });
   };
 
-  const friendActions = (player: string) =>
+  const openProfile = (player: string) => router.push(`/player/${player}`);
+
+  const friendActions = (player: string) => {
+    tapLongPress();
     choose(name(player), [
       { label: 'Message', run: () => openDm(player) },
+      { label: 'View profile', run: () => openProfile(player) },
       {
         label: 'Remove friend',
         destructive: true,
@@ -127,6 +134,7 @@ export default function FriendsScreen() {
           ]),
       },
     ]);
+  };
 
   const friends = useMemo(
     () =>
@@ -140,6 +148,28 @@ export default function FriendsScreen() {
     [social.friends, social.presence, name],
   );
   const onlineCount = friends.filter((f) => social.isOnline(f.player)).length;
+
+  // Online friends grouped by what they're doing (the server only shares that for
+  // your party, so most land under Online), then everyone offline.
+  const friendSections = useMemo(() => {
+    const groups = new Map<string, Friend[]>();
+    const offline: Friend[] = [];
+    for (const f of friends) {
+      if (!social.isOnline(f.player)) {
+        offline.push(f);
+        continue;
+      }
+      const where = describeLocation(social.stateOf(f.player), true);
+      groups.set(where, [...(groups.get(where) ?? []), f]);
+    }
+    // Plain "Online" (nothing more known) after the specific places.
+    const places = [...groups.entries()].sort(([a], [b]) => (a === 'Online' ? 1 : b === 'Online' ? -1 : a.localeCompare(b)));
+    return [
+      ...places.map(([title, data]) => ({ title: `${title} · ${data.length}`, data })),
+      ...(offline.length ? [{ title: `Offline · ${offline.length}`, data: offline }] : []),
+    ];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [friends, social.presence, social.party]);
 
   const refresh = (
     <RefreshControl
@@ -178,13 +208,15 @@ export default function FriendsScreen() {
       {(error ?? social.error) && <ErrorBanner message={(error ?? social.error)!} />}
 
       {tab === 'friends' && (
-        <FlatList
-          data={friends}
+        <SectionList
+          sections={friendSections}
           keyExtractor={(f) => f.player}
           refreshControl={refresh}
+          stickySectionHeadersEnabled={false}
           ListHeaderComponent={
             friends.length ? <SectionHeader title={`${onlineCount} online · ${friends.length} friends`} /> : null
           }
+          renderSectionHeader={({ section }) => <SectionHeader title={section.title} />}
           ListEmptyComponent={
             social.loading.roster ? null : (
               <EmptyState icon="people-outline" title="No friends yet" detail="Add someone by their Minecraft username above." />
@@ -192,12 +224,24 @@ export default function FriendsScreen() {
           }
           renderItem={({ item }) => {
             const online = social.isOnline(item.player);
+            const where = describeLocation(social.stateOf(item.player), online);
+            // With a nickname, keep their real name in view too.
+            const nick = nicknameOf(item.player);
             return (
               <Row
-                left={<Avatar uuid={item.player} size={44} online={online} />}
+                left={
+                  <Pressable
+                    onPress={() => openProfile(item.player)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${name(item.player)}'s profile`}
+                    hitSlop={4}
+                  >
+                    <Avatar uuid={item.player} size={44} online={online} />
+                  </Pressable>
+                }
                 title={name(item.player)}
                 badge={item.kind === 'best_friend' ? 'Best friend' : undefined}
-                subtitle={describeLocation(social.stateOf(item.player), online)}
+                subtitle={nick ? `${real(item.player)} · ${where}` : where}
                 onPress={() => openDm(item.player)}
                 onLongPress={() => friendActions(item.player)}
                 right={
@@ -227,6 +271,7 @@ export default function FriendsScreen() {
               left={<Avatar uuid={item.player} size={44} />}
               title={name(item.player)}
               subtitle={`${item.direction === 'in' ? 'Wants to be friends' : 'Request sent'} · ${relativeTime(item.created_at)}`}
+              onPress={() => openProfile(item.player)}
               right={
                 item.direction === 'in' ? (
                   <View style={{ flexDirection: 'row', gap: spacing.sm }}>
@@ -270,6 +315,7 @@ export default function FriendsScreen() {
               left={<Avatar uuid={item.player} size={44} />}
               title={name(item.player)}
               subtitle={`Blocked ${relativeTime(item.since)}`}
+              onPress={() => openProfile(item.player)}
               right={
                 <Button
                   title="Unblock"

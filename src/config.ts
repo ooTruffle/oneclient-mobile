@@ -28,6 +28,14 @@ export const MS_LOGIN_URL = via('mslogin', 'https://login.microsoftonline.com');
 export const XBL_URL = via('xbl', 'https://user.auth.xboxlive.com');
 export const XSTS_URL = via('xsts', 'https://xsts.auth.xboxlive.com');
 export const MC_SERVICES_URL = via('mcservices', 'https://api.minecraftservices.com');
+/** Polyfrost cosmetic files. Fetched by the app (the bucket sends no CORS headers). */
+const COSMETIC_ASSETS = 'https://plus.r2.polyfrost.org';
+const COSMETIC_ASSETS_FETCH = via('cosmetics', COSMETIC_ASSETS);
+export const cosmeticFetchUrl = (url: string) =>
+  url.startsWith(COSMETIC_ASSETS) ? COSMETIC_ASSETS_FETCH + url.slice(COSMETIC_ASSETS.length) : url;
+
+/** Skin and cape images. */
+export const TEXTURES_URL = via('textures', 'https://textures.minecraft.net');
 export const MOJANG_SESSION_URL = via('mojang', 'https://sessionserver.mojang.com');
 
 /** OneClient's Microsoft (Azure) public client id; it is enabled for the device-code flow. */
@@ -61,5 +69,15 @@ export const avatarUrls = (uuid: string, size = 64, texture?: string | null) => 
     ...(texture ? [`https://mc-heads.net/avatar/${texture}/${size}`] : []),
     `https://mc-heads.net/avatar/${id}/${size}`,
     `https://minotar.net/helm/${id}/${size}.png`,
+  ];
+};
+
+/** Full-body skin renders, in the same order of preference as avatarUrls. */
+export const bodyUrls = (uuid: string, size = 256, texture?: string | null) => {
+  const id = uuid.replace(/-/g, '');
+  return [
+    ...(texture ? [`https://mc-heads.net/body/${texture}/${size}`] : []),
+    `https://mc-heads.net/body/${id}/${size}`,
+    `https://minotar.net/armor/body/${id}/${size}.png`,
   ];
 };

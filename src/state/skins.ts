@@ -108,3 +108,12 @@ export function useSkinTexture(uuid: string): Entry {
     () => undefined,
   );
 }
+
+/** Record a skin the user just put on, so their own heads update without asking Mojang. */
+export function setSkinTexture(uuid: string, texture: string | null) {
+  const id = key(uuid);
+  requested.add(id);
+  textures.set(id, texture);
+  emit();
+  void savePref(storageKey(id), { t: texture, at: Date.now() } satisfies Saved).catch(() => undefined);
+}
