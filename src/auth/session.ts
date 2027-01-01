@@ -162,6 +162,18 @@ class Session {
     return this.inflight.promise;
   }
 
+  /**
+   * The active account's Minecraft access token, for Minecraft services calls
+   * (skin and cape changes). Pass `force` after a 401 to refresh it.
+   */
+  async minecraftToken(force = false): Promise<string> {
+    const account = this.account;
+    if (!account) throw new AuthError('Not signed in.', true);
+    const fresh = await this.freshMinecraftAccount(account.id, force);
+    if (this.account?.id !== account.id) throw new AuthError('Account changed.');
+    return fresh.accessToken;
+  }
+
   private async login(accountId: string): Promise<string> {
     let account = await this.freshMinecraftAccount(accountId, false);
     let token: string;

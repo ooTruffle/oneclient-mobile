@@ -25,6 +25,8 @@ const ROUTES = {
   xsts: 'https://xsts.auth.xboxlive.com',
   mcservices: 'https://api.minecraftservices.com',
   mojang: 'https://sessionserver.mojang.com',
+  textures: 'https://textures.minecraft.net',
+  cosmetics: 'https://plus.r2.polyfrost.org',
 };
 
 const CORS = {
@@ -70,6 +72,9 @@ function handleHttp(req, res) {
     if (STRIP_REQUEST.includes(name) || name.startsWith('sec-')) delete headers[name];
   }
   headers.host = route.target.host;
+  // The phone app never sends a browser User-Agent, and Minecraft services'
+  // firewall blocks some browser-looking requests (e.g. skin changes).
+  headers['user-agent'] = 'OneClient Mobile (web dev proxy)';
 
   const client = route.target.protocol === 'https:' ? https : http;
   const upstream = client.request(route.target, { method: req.method, headers }, (up) => {

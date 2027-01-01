@@ -186,3 +186,134 @@ export type ClientboundPacket =
   | { type: 'PartyLeft'; party_id: string; reason: 'left' | 'kicked' | 'disbanded' | 'expired' | string }
   | { type: 'PartyInviteReceived'; invite: PartyInvite }
   | { type: 'PartyInviteUpdated'; invite_id: string; status: PartyInviteStatus };
+
+// Wardrobe: skin library, outfits and cosmetics (plus-backend `/skins`,
+// `/outfits`, `/cosmetics`, `/bonuses`).
+
+export type SkinModel = 'classic' | 'slim';
+
+/** A Mojang skin texture saved in the player's library. */
+export interface LibrarySkin {
+  id: number;
+  name: string;
+  model: SkinModel;
+  /** textures.minecraft.net URL. */
+  url: string;
+  /** Texture hash, the last segment of `url`. */
+  hash: string;
+  favorite: boolean;
+  created_at: string;
+}
+
+export interface SkinLibrary {
+  skins: LibrarySkin[];
+  limit: number;
+}
+
+export interface Outfit {
+  id: number;
+  name: string;
+  favorite: boolean;
+  skin_id?: number | null;
+  mojang_cape_id?: string | null;
+  particle_color?: number | null;
+  /** Never saved yet: applying it adopts the current look instead of changing it. */
+  blank: boolean;
+  /** Body slot → cosmetic variant id. */
+  equipped: Record<string, number>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OutfitList {
+  outfits: Outfit[];
+  active_outfit_id?: number | null;
+  limit: number;
+}
+
+export interface ApplyOutfitResult {
+  outfit: Outfit;
+  /** The outfit's skin, for the client to put on with Mojang. */
+  skin?: LibrarySkin | null;
+  /** The outfit was blank and took on the current look. */
+  adopted: boolean;
+}
+
+export type CosmeticType =
+  | 'cape'
+  | 'emote'
+  | 'backpack'
+  | 'glasses'
+  | 'wings'
+  | 'glove'
+  | 'hat'
+  | 'aura'
+  | 'boots'
+  | 'shoulder'
+  | 'pet'
+  | 'nameplate'
+  | 'effect';
+
+export type BodySlot =
+  | 'cape'
+  | 'backpack'
+  | 'glasses'
+  | 'wings'
+  | 'left_hand'
+  | 'right_hand'
+  | 'hat'
+  | 'aura'
+  | 'boots'
+  | 'shoulder'
+  | 'pet'
+  | 'nameplate'
+  | 'effect_a'
+  | 'effect_b'
+  | 'tail';
+
+export interface CosmeticVariant {
+  /** The id used to equip it. */
+  id: number;
+  name: string;
+  model?: string | null;
+  allowed_slots: BodySlot[];
+  url?: string | null;
+  cover_url?: string | null;
+  hash: string;
+}
+
+/** A cosmetic the player owns; variants of one cosmetic are grouped under it. */
+export interface Cosmetic {
+  type: CosmeticType;
+  /** Group id when `grouped`, else the cosmetic's own id. */
+  id: number;
+  grouped: boolean;
+  name: string;
+  allowed_slots: BodySlot[];
+  variants: CosmeticVariant[];
+}
+
+export interface Emote {
+  id: number;
+  name: string;
+  url?: string | null;
+  hash: string;
+}
+
+export interface PlayerCosmetics {
+  cosmetics: Cosmetic[];
+  emotes: Emote[];
+  /** Body slot → equipped variant id. */
+  equipped: Partial<Record<BodySlot, number>>;
+  particle_color?: number | null;
+  /** Rentals: cosmetic or emote id → when it runs out. */
+  expiring: Record<string, string>;
+}
+
+export interface DiscoveredBonus {
+  bonus_id: number;
+  name: string;
+  /** What the player wore when they found it. */
+  cosmetic_ids: number[];
+  discovered_at: string;
+}

@@ -1,12 +1,8 @@
 import * as Clipboard from 'expo-clipboard';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { FlatList, Platform, Pressable, Text, View, type AlertButton, type StyleProp, type ViewStyle } from 'react-native';
-import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, Pressable, Text, View, type AlertButton } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-// React Native's own KeyboardAvoidingView doesn't move content on Android with
-// edge-to-edge (Expo's default), which left the message box under the keyboard.
-import { KeyboardAvoidingView, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useHeaderHeight } from '@react-navigation/elements';
 import { plus } from '@/api/plus';
 import type { GroupMessage } from '@/api/types';
@@ -22,7 +18,7 @@ import { useAccount } from '@/state/auth';
 import { outbox, useOutbox } from '@/state/outbox';
 import { requestNames, usePlayerNames } from '@/state/players';
 import { usePackets, useSocial } from '@/state/social';
-import { ChatNotice, Composer, MessageList, type ChatMessage, type MessageListHandle } from '@/ui/chat';
+import { ChatKeyboardView, ChatNotice, Composer, MessageList, type ChatMessage, type MessageListHandle } from '@/ui/chat';
 import { Avatar, Button, ErrorBanner, Field, GroupAvatar, IconButton, Row } from '@/ui/components';
 import { makeStyles, spacing, type, useTheme } from '@/ui/theme';
 
@@ -34,48 +30,6 @@ const PAGE = 50;
 const MAX_CATCHUP_PAGES = 10;
 /** Backend `SPECIAL_CHAT_COOLDOWN_SECS`. */
 const SPECIAL_COOLDOWN_MS = 72 * 60 * 60 * 1000;
-
-/**
- * Keeps the message box just above the keyboard.
- *
- * Android: the chat screen always reaches the bottom of the screen (no tab
- * bar), so the space to leave is simply the keyboard's height. The library's
- * KeyboardAvoidingView works it out from the screen's measured position plus
- * the header offset instead, which comes out far too big with edge-to-edge
- * and left a big gap above the keyboard. iOS keeps the KeyboardAvoidingView.
- */
-function ChatKeyboardView({
-  style,
-  headerHeight,
-  children,
-}: {
-  style: StyleProp<ViewStyle>;
-  headerHeight: number;
-  children: ReactNode;
-}) {
-  if (Platform.OS === 'android') return <AndroidKeyboardView style={style}>{children}</AndroidKeyboardView>;
-  return (
-    <KeyboardAvoidingView style={style} behavior="padding" keyboardVerticalOffset={headerHeight}>
-      {children}
-    </KeyboardAvoidingView>
-  );
-}
-
-function AndroidKeyboardView({ style, children }: { style: StyleProp<ViewStyle>; children: ReactNode }) {
-  const keyboard = useReanimatedKeyboardAnimation();
-  const insets = useSafeAreaInsets();
-  const bottom = insets.bottom;
-  // `height` runs from 0 to minus the keyboard's height. The keyboard also
-  // covers the navigation bar, which the composer already pads for, so swap
-  // that padding for a small gap while it's open.
-  const lift = useAnimatedStyle(
-    () => ({
-      paddingBottom: Math.max(0, -keyboard.height.value + keyboard.progress.value * (spacing.sm - bottom)),
-    }),
-    [bottom],
-  );
-  return <Animated.View style={[style, lift]}>{children}</Animated.View>;
-}
 
 const confirmSpecialSend = () =>
   new Promise<boolean>((resolve) =>

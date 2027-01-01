@@ -11,7 +11,7 @@ import { useAccount, useAuth } from '@/state/auth';
 import { PREFS, usePref } from '@/state/prefs';
 import { useSocial } from '@/state/social';
 import { Avatar, Button, Card, Field, Row, SectionHeader, Toggle } from '@/ui/components';
-import { makeStyles, spacing, type } from '@/ui/theme';
+import { makeStyles, spacing, type, useTheme } from '@/ui/theme';
 import { ACCENT_PRESETS, parseHex, SYSTEM_ACCENT, useAccent } from '@/ui/accent';
 import { AccountSwitcher } from '@/ui/AccountSwitcher';
 import { LinkedAccounts } from '@/ui/LinkedAccounts';
@@ -25,6 +25,7 @@ const APP_VERSION = [
 
 export default function ProfileScreen() {
   const styles = useStyles();
+  const c = useTheme();
   const { seed, setAccent, isSystem, systemAccent } = useAccent();
   const [hex, setHex] = useState('');
   const typedHex = parseHex(hex);
@@ -79,6 +80,17 @@ export default function ProfileScreen() {
           {account.id}
         </Text>
       </View>
+
+      <SectionHeader title="Look" />
+      <Card>
+        <Row
+          left={<Ionicons name="shirt-outline" size={24} color={c.onSurfaceVariant} />}
+          title="Wardrobe"
+          subtitle="Outfits, skins, capes and cosmetics"
+          onPress={() => router.push('/wardrobe')}
+          right={<Ionicons name="chevron-forward" size={20} color={c.onSurfaceVariant} />}
+        />
+      </Card>
 
       <SectionHeader title="Accounts" />
       <AccountSwitcher />

@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "web",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["scripts/web-dev.mjs"],
+      "port": 53682,
+      "url": "http://127.0.0.1:53682"
+    }
+  ]
+}

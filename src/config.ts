@@ -28,6 +28,14 @@ export const MS_LOGIN_URL = via('mslogin', 'https://login.microsoftonline.com');
 export const XBL_URL = via('xbl', 'https://user.auth.xboxlive.com');
 export const XSTS_URL = via('xsts', 'https://xsts.auth.xboxlive.com');
 export const MC_SERVICES_URL = via('mcservices', 'https://api.minecraftservices.com');
+/** Polyfrost cosmetic files. Fetched by the app (the bucket sends no CORS headers). */
+const COSMETIC_ASSETS = 'https://plus.r2.polyfrost.org';
+const COSMETIC_ASSETS_FETCH = via('cosmetics', COSMETIC_ASSETS);
+export const cosmeticFetchUrl = (url: string) =>
+  url.startsWith(COSMETIC_ASSETS) ? COSMETIC_ASSETS_FETCH + url.slice(COSMETIC_ASSETS.length) : url;
+
+/** Skin and cape images. */
+export const TEXTURES_URL = via('textures', 'https://textures.minecraft.net');
 export const MOJANG_SESSION_URL = via('mojang', 'https://sessionserver.mojang.com');
 
 /** OneClient's Microsoft (Azure) public client id; it is enabled for the device-code flow. */
