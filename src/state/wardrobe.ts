@@ -65,7 +65,7 @@ export function useWardrobe() {
     const parts = await Promise.allSettled([
       plus.skins().then((library) => patch(id, { library })),
       plus.outfits().then((outfits) => patch(id, { outfits })),
-      mojang.profile().then((profile) => patch(id, { profile })),
+      mojang.profile(id).then((profile) => patch(id, { profile })),
       plus.myCosmetics().then((cosmetics) => patch(id, { cosmetics })),
       plus.discoveredBonuses().then((bonuses) => patch(id, { bonuses })),
     ]);
@@ -92,7 +92,7 @@ export function useWardrobe() {
   };
 
   const freshLook = async (id: string): Promise<CurrentLook> => {
-    const profile = await mojang.profile();
+    const profile = await mojang.profile(id);
     tookProfile(id, profile);
     return currentLook(profile);
   };
@@ -128,8 +128,11 @@ export function useWardrobe() {
   /** The library entry for the skin being worn now, adding it if needed. Null for a default skin. */
   const librarySkinFor = async (current: CurrentLook): Promise<LibrarySkin | null> => {
     if (!current.skinHash) return null;
-    const skin = await plus.addSkin(current.skinHash, current.model);
-    upsertSkin(account.id, skin);
+    const id = account.id;
+    let skin = await plus.addSkin(current.skinHash, current.model);
+    // A texture already in the library comes back as it was, maybe with the other arm width.
+    if (skin.model !== current.model) skin = await plus.updateSkin(skin.id, { model: current.model });
+    upsertSkin(id, skin);
     return skin;
   };
 
@@ -137,7 +140,7 @@ export function useWardrobe() {
 
   const wearSkin = async (skin: LibrarySkin) => {
     const id = account.id;
-    tookProfile(id, await mojang.setSkin(skin.url, skin.model));
+    tookProfile(id, await mojang.setSkin(id, skin.url, skin.model));
   };
 
   const saveCurrentSkin = async () => {
@@ -150,7 +153,7 @@ export function useWardrobe() {
     const id = account.id;
     // New arm width on the skin being worn: Mojang first, so a refusal there
     // doesn't leave the library saying one width while the game shows the other.
-    if (changes.model && look?.skinHash === skin.hash) tookProfile(id, await mojang.setSkin(skin.url, changes.model));
+    if (changes.model && look?.skinHash === skin.hash) tookProfile(id, await mojang.setSkin(id, skin.url, changes.model));
     upsertSkin(id, await plus.updateSkin(skin.id, changes));
   };
 
@@ -173,7 +176,8 @@ export function useWardrobe() {
   };
 
   const setCape = async (capeId: string | null) => {
-    tookProfile(account.id, await mojang.setCape(capeId));
+    const id = account.id;
+    tookProfile(id, await mojang.setCape(id, capeId));
   };
 
   // ── Outfits ──────────────────────────────────────────────────────────────
@@ -197,13 +201,15 @@ export function useWardrobe() {
     upsertOutfit(id, res.outfit, true);
     void plus.myCosmetics().then((cosmetics) => patch(id, { cosmetics }), () => undefined);
     try {
-      const current = look ?? (await freshLook(id));
-      if (res.skin && res.skin.hash !== current.skinHash) {
-        tookProfile(id, await mojang.setSkin(res.skin.url, res.skin.model));
+      // Ask Mojang rather than trust `look`: the skin may have been changed in game since.
+      const current = await freshLook(id);
+      if (res.skin && (res.skin.hash !== current.skinHash || res.skin.model !== current.model)) {
+        tookProfile(id, await mojang.setSkin(id, res.skin.url, res.skin.model));
       }
       const cape = res.outfit.mojang_cape_id ?? null;
-      if (cape !== current.capeId) tookProfile(id, await mojang.setCape(cape));
+      if (cape !== current.capeId) tookProfile(id, await mojang.setCape(id, cape));
     } catch (err) {
+      if (err instanceof AbortError) throw err;
       throw new MojangPartError(`${outfit.name} is on`, err);
     }
   };
@@ -220,6 +226,8 @@ export function useWardrobe() {
 
   /** Replaces an outfit's skin and cape with the ones worn now. */
   const saveLookTo = async (outfit: Outfit) => {
+    // An empty outfit only takes on the worn cosmetics by being put on.
+    if (outfit.blank) return applyOutfit(outfit);
     const id = account.id;
     const current = await freshLook(id);
     const skin = await librarySkinFor(current);

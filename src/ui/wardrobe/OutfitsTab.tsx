@@ -7,12 +7,12 @@ import { tapSelect } from '@/lib/haptics';
 import type { Wardrobe } from '@/state/wardrobe';
 import { Button, Card, Row, SectionHeader } from '@/ui/components';
 import { makeStyles, spacing, type, useTheme } from '@/ui/theme';
-import { RenameDialog, SkinRender, Tag, useRunner } from './common';
+import { RenameDialog, SkinRender, Tag, type Runner } from './common';
 
-export function OutfitsTab({ w }: { w: Wardrobe }) {
+export function OutfitsTab({ w, runner }: { w: Wardrobe; runner: Runner }) {
   const c = useTheme();
   const styles = useStyles();
-  const { busy, run } = useRunner();
+  const { busy, run } = runner;
   const [renaming, setRenaming] = useState<Outfit | null>(null);
 
   const list = w.outfits?.outfits ?? [];
@@ -35,29 +35,34 @@ export function OutfitsTab({ w }: { w: Wardrobe }) {
 
   const wear = (o: Outfit) => {
     tapSelect();
-    void run(`wear:${o.id}`, () => w.applyOutfit(o), "Couldn't wear that outfit");
+    void run(`outfit-wear:${o.id}`, () => w.applyOutfit(o), "Couldn't wear that outfit");
   };
 
   const menu = (o: Outfit) =>
     alert(o.name, undefined, [
       // The active outfit can be worn again: to undo skin or cape changes made since.
       { text: o.id === activeId ? 'Wear again' : 'Wear', onPress: () => wear(o) },
-      {
-        text: 'Save my current look here',
-        onPress: () =>
-          alert(
-            `Replace ${o.name}?`,
-            "Its skin and cape become the ones you're wearing now.",
-            [
-              { text: 'Cancel', style: 'cancel' },
-              { text: 'Replace', onPress: () => void run(`save:${o.id}`, () => w.saveLookTo(o)) },
-            ],
-          ),
-      },
+      // Wearing an empty outfit already saves the look into it, cosmetics included.
+      ...(o.blank
+        ? []
+        : [
+            {
+              text: 'Save my current look here',
+              onPress: () =>
+                alert(
+                  `Replace ${o.name}?`,
+                  "Its skin and cape become the ones you're wearing now.",
+                  [
+                    { text: 'Cancel', style: 'cancel' },
+                    { text: 'Replace', onPress: () => void run(`outfit-save:${o.id}`, () => w.saveLookTo(o)) },
+                  ],
+                ),
+            },
+          ]),
       { text: 'Rename', onPress: () => setRenaming(o) },
       {
         text: o.favorite ? 'Remove from favourites' : 'Add to favourites',
-        onPress: () => void run(`fav:${o.id}`, () => w.updateOutfit(o, { favorite: !o.favorite })),
+        onPress: () => void run(`outfit-fav:${o.id}`, () => w.updateOutfit(o, { favorite: !o.favorite })),
       },
       {
         text: 'Delete',
@@ -65,7 +70,7 @@ export function OutfitsTab({ w }: { w: Wardrobe }) {
         onPress: () =>
           alert(`Delete ${o.name}?`, 'The skins it used stay in your library.', [
             { text: 'Cancel', style: 'cancel' },
-            { text: 'Delete', style: 'destructive', onPress: () => void run(`del:${o.id}`, () => w.deleteOutfit(o)) },
+            { text: 'Delete', style: 'destructive', onPress: () => void run(`outfit-del:${o.id}`, () => w.deleteOutfit(o)) },
           ]),
       },
       { text: 'Cancel', style: 'cancel' },
@@ -86,7 +91,7 @@ export function OutfitsTab({ w }: { w: Wardrobe }) {
         {!w.outfits && <ActivityIndicator color={c.primary} style={{ padding: spacing.xl }} />}
         {sorted.map((o) => {
           const active = o.id === activeId;
-          const working = busy?.endsWith(`:${o.id}`);
+          const working = busy?.startsWith('outfit-') && busy.endsWith(`:${o.id}`);
           return (
             <Row
               key={o.id}
@@ -125,8 +130,8 @@ export function OutfitsTab({ w }: { w: Wardrobe }) {
           icon="add"
           variant="secondary"
           disabled={!w.outfits || atLimit}
-          loading={busy === 'new'}
-          onPress={() => void run('new', () => w.newOutfit(), "Couldn't make the outfit")}
+          loading={busy === 'outfit-new'}
+          onPress={() => void run('outfit-new', () => w.newOutfit(), "Couldn't make the outfit")}
         />
         {atLimit && <Text style={styles.note}>You've reached the outfit limit. Delete one to make another.</Text>}
       </View>

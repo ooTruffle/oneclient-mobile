@@ -48,11 +48,15 @@ const toChat = (m: GroupMessage): ChatMessage => ({
   inviteStatus: m.session_invite?.status ?? null,
 });
 
+/** Navigation can reuse this screen for another chat; the key starts each chat fresh. */
 export default function ChatScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  return <Chat key={id} groupId={Number(id)} />;
+}
+
+function Chat({ groupId }: { groupId: number }) {
   const c = useTheme();
   const styles = useStyles();
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const groupId = Number(id);
   const router = useRouter();
   const account = useAccount();
   const social = useSocial();
@@ -129,12 +133,21 @@ export default function ChatScreen() {
   messagesRef.current = messages;
 
   /**
-   * Loads the newest page. With `catchUpFrom` (the newest message we had before
-   * a disconnect), keeps paging back until it meets that message, so a long
-   * disconnect doesn't leave a hole that "load older" would page right past.
+   * Newest message up to which the list has no holes: from the cache, the last
+   * load, or the moment we went offline. Loads page back to it.
+   */
+  const caughtUpTo = useRef<number | undefined>(undefined);
+  /** The list runs unbroken to the newest message (loaded, and connected since). */
+  const inSync = useRef(false);
+
+  /**
+   * Loads the newest page. With `caughtUpTo` set, keeps paging back until it
+   * meets that message, so a long disconnect doesn't leave a hole that "load
+   * older" would page right past.
    */
   const load = useCallback(
-    async (catchUpFrom?: number) => {
+    async () => {
+      const catchUpFrom = inSync.current ? messagesRef.current[0]?.id : caughtUpTo.current;
       setError(null);
       try {
         let page = await plus.messages(groupId, undefined, PAGE);
@@ -166,8 +179,11 @@ export default function ChatScreen() {
         } else {
           setMessages([]);
         }
-        merge(fetched.map(toChat));
         const newest = Math.max(0, ...fetched.map((m) => m.id));
+        caughtUpTo.current = newest || undefined;
+        // Without the live connection, messages can already be passing us by.
+        inSync.current = socialRef.current.connected;
+        merge(fetched.map(toChat));
         if (newest) markRead(newest);
       } catch (err) {
         setError(errorMessage(err));
@@ -187,9 +203,10 @@ export default function ChatScreen() {
       const valid = Array.isArray(cached) ? cached.filter((m) => typeof m?.id === 'number' && !m.status) : [];
       if (valid.length) {
         merge(valid);
+        caughtUpTo.current = Math.max(...valid.map((m) => m.id));
         setLoading(false);
       }
-      void load(valid.length ? Math.max(...valid.map((m) => m.id)) : undefined);
+      void load();
     });
     return () => {
       cancelled = true;
@@ -197,7 +214,8 @@ export default function ChatScreen() {
   }, [account.id, cacheKey, load, merge]);
 
   useEffect(() => {
-    if (messages.length) writeCacheSoon(account.id, cacheKey, () => messagesRef.current.slice(0, CACHED_MESSAGES));
+    // Only while there are no holes: the next launch catches up from the newest saved message.
+    if (messages.length && inSync.current) writeCacheSoon(account.id, cacheKey, () => messages.slice(0, CACHED_MESSAGES));
   }, [messages, account.id, cacheKey]);
 
   // Reload after a reconnect to catch messages missed while offline. Only on the
@@ -205,10 +223,12 @@ export default function ChatScreen() {
   // Remember the newest message at the moment we went offline: live messages
   // arriving on the new connection are newer and mustn't count as caught up.
   const wasConnected = useRef(social.connected);
-  const newestAtDisconnect = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (!social.connected && wasConnected.current) newestAtDisconnect.current = messagesRef.current[0]?.id;
-    if (social.connected && !wasConnected.current) void load(newestAtDisconnect.current);
+    if (!social.connected && wasConnected.current && inSync.current) {
+      caughtUpTo.current = messagesRef.current[0]?.id;
+      inSync.current = false;
+    }
+    if (social.connected && !wasConnected.current) void load();
     wasConnected.current = social.connected;
   }, [social.connected, load]);
 
@@ -521,31 +541,34 @@ export default function ChatScreen() {
           empty={loading || error || pending.length ? undefined : <ChatNotice text="No messages yet. Say hello! 👋" />}
         />
       )}
-      {searching ? null : locked && !editing ? (
-        <View style={[styles.notice, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
-          <Ionicons name="time-outline" size={20} color={c.onSecondaryContainer} />
-          <Text style={styles.noticeText}>
-            You can send another message in {timeLeft(cooldownUntil!, now)}. Replies still show up here.
-          </Text>
-        </View>
-      ) : (
-        <>
-          {limited && !editing && (
-            <View style={styles.hint}>
-              <Ionicons name="information-circle-outline" size={16} color={c.onSurfaceVariant} />
-              <Text style={styles.hintText}>One message every 3 days. Put everything in a single message.</Text>
-            </View>
-          )}
-          <Composer
-            key={editing ? `edit:${editing.id}` : 'new'}
-            initialText={editing?.content ?? ''}
-            editing={!!editing}
-            onCancelEdit={() => setEditing(null)}
-            placeholder={partner ? `Message ${name(partner)}` : 'Message'}
-            onSend={send}
-          />
-        </>
-      )}
+      {/* Hidden, not removed, while searching: the composer holds the draft. */}
+      <View style={searching && { display: 'none' }}>
+        {locked && !editing ? (
+          <View style={[styles.notice, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
+            <Ionicons name="time-outline" size={20} color={c.onSecondaryContainer} />
+            <Text style={styles.noticeText}>
+              You can send another message in {timeLeft(cooldownUntil!, now)}. Replies still show up here.
+            </Text>
+          </View>
+        ) : (
+          <>
+            {limited && !editing && (
+              <View style={styles.hint}>
+                <Ionicons name="information-circle-outline" size={16} color={c.onSurfaceVariant} />
+                <Text style={styles.hintText}>One message every 3 days. Put everything in a single message.</Text>
+              </View>
+            )}
+            <Composer
+              key={editing ? `edit:${editing.id}` : 'new'}
+              initialText={editing?.content ?? ''}
+              editing={!!editing}
+              onCancelEdit={() => setEditing(null)}
+              placeholder={partner ? `Message ${name(partner)}` : 'Message'}
+              onSend={send}
+            />
+          </>
+        )}
+      </View>
     </ChatKeyboardView>
   );
 }

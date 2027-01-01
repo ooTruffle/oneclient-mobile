@@ -27,7 +27,7 @@ import { clockTime, dayKey, dayLabel } from '@/lib/format';
 import { tapSend } from '@/lib/haptics';
 import { hasRichText, parseRichText } from '@/lib/richText';
 import { Avatar, ripple } from './components';
-import { makeStyles, radius, spacing, type, useTheme, withAlpha } from './theme';
+import { makeStyles, radius, readableOn, spacing, type, useTheme, withAlpha } from './theme';
 
 export interface ChatMessage {
   id: number;
@@ -195,16 +195,24 @@ function MessageText({
   text,
   style,
   mine,
+  failed,
   onLongPress,
 }: {
   text: string;
   style: StyleProp<TextStyle>;
   mine: boolean;
+  failed: boolean;
   onLongPress?: () => void;
 }) {
   const c = useTheme();
   const spans = useMemo(() => (hasRichText(text) ? parseRichText(text) : null), [text]);
   if (!spans) return <Text style={style}>{text}</Text>;
+  // § colours are made for the game's background; keep them readable on the bubble.
+  const [bubble, ink] = failed
+    ? [c.errorContainer, c.onErrorContainer]
+    : mine
+      ? [c.primary, c.onPrimary]
+      : [c.surfaceContainerHigh, c.onSurface];
   return (
     <Text style={style}>
       {spans.map((s, i) => (
@@ -227,7 +235,7 @@ function MessageText({
               fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }),
               backgroundColor: withAlpha(mine ? c.onPrimary : c.onSurface, 0.12),
             },
-            s.color ? { color: s.color } : null,
+            s.color ? { color: readableOn(s.color, bubble, ink) } : null,
             s.url && !s.color ? { color: mine ? c.onPrimary : c.primary } : null,
           ]}
         >
@@ -304,6 +312,7 @@ function MessageBubble({
           <MessageText
             text={shown}
             mine={mine}
+            failed={failed}
             onLongPress={onLongPress}
             style={[
               styles.text,

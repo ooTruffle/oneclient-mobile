@@ -1,7 +1,7 @@
 // Bits shared by the Wardrobe tabs.
 
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Modal, Pressable, Text, View } from 'react-native';
 import { alert } from '@/lib/dialog';
 import { AbortError, errorMessage } from '@/lib/http';
@@ -9,11 +9,16 @@ import { MojangPartError } from '@/state/wardrobe';
 import { Button, Field } from '@/ui/components';
 import { makeStyles, radius, spacing, type, useTheme } from '@/ui/theme';
 
-/** Runs one action at a time, showing failures in a dialog. `busy` names the running one. */
+/**
+ * Runs one action at a time, showing failures in a dialog. `busy` names the
+ * running one. The screen owns it, so switching tabs can't start a second.
+ */
 export function useRunner() {
   const [busy, setBusy] = useState<string | null>(null);
+  const running = useRef(false); // seen by a second tap before `busy` re-renders
   const run = async (name: string, action: () => Promise<unknown>, failTitle = "Couldn't do that") => {
-    if (busy) return;
+    if (running.current) return;
+    running.current = true;
     setBusy(name);
     try {
       await action();
@@ -21,11 +26,14 @@ export function useRunner() {
       if (err instanceof MojangPartError) alert('Partly done', err.message);
       else if (!(err instanceof AbortError)) alert(failTitle, errorMessage(err));
     } finally {
+      running.current = false;
       setBusy(null);
     }
   };
   return { busy, run };
 }
+
+export type Runner = ReturnType<typeof useRunner>;
 
 /** A skin texture rendered by mc-heads.net: the head, or the whole body. */
 export function SkinRender({ hash, kind, height }: { hash: string | null; kind: 'head' | 'body'; height: number }) {

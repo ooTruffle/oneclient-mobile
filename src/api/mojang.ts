@@ -5,7 +5,7 @@
 import { Platform } from 'react-native';
 import { session } from '@/auth/session';
 import { MC_SERVICES_URL, TEXTURES_URL } from '@/config';
-import { fetchWithTimeout, readJson } from '@/lib/http';
+import { AccountChangedError, fetchWithTimeout, readJson } from '@/lib/http';
 import type { SkinModel } from './types';
 
 export interface MojangSkin {
@@ -52,11 +52,13 @@ export function currentLook(profile: MojangProfile): CurrentLook {
   };
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** `owner` is the account the change is for: it must never go out as another one. */
+async function request<T>(owner: string, method: string, path: string, body?: unknown): Promise<T> {
   // FormData goes as is: fetch sets the multipart boundary itself.
   const form = typeof FormData !== 'undefined' && body instanceof FormData;
   for (let attempt = 0; ; attempt++) {
     const token = await session.minecraftToken(attempt > 0);
+    if (session.current?.id !== owner) throw new AccountChangedError();
     const res = await fetchWithTimeout(`${MC_SERVICES_URL}${path}`, {
       method,
       headers: {
@@ -73,23 +75,23 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 export const mojang = {
-  profile: () => request<MojangProfile>('GET', '/minecraft/profile'),
+  profile: (owner: string) => request<MojangProfile>(owner, 'GET', '/minecraft/profile'),
   /**
    * Wears a skin that's already on textures.minecraft.net. Mojang's firewall
    * blocks the "set skin by URL" form of this call, so the texture is
    * downloaded and uploaded as a file, the way minecraft.net does it.
    */
-  async setSkin(url: string, model: SkinModel): Promise<MojangProfile> {
+  async setSkin(owner: string, url: string, model: SkinModel): Promise<MojangProfile> {
     const form = new FormData();
     form.append('variant', model);
     await appendTexture(form, textureHash(url));
-    return request<MojangProfile>('POST', '/minecraft/profile/skins', form);
+    return request<MojangProfile>(owner, 'POST', '/minecraft/profile/skins', form);
   },
   /** Shows one of the account's Mojang capes, or hides the cape with null. */
-  setCape: (capeId: string | null) =>
+  setCape: (owner: string, capeId: string | null) =>
     capeId
-      ? request<MojangProfile>('PUT', '/minecraft/profile/capes/active', { capeId })
-      : request<MojangProfile>('DELETE', '/minecraft/profile/capes/active'),
+      ? request<MojangProfile>(owner, 'PUT', '/minecraft/profile/capes/active', { capeId })
+      : request<MojangProfile>(owner, 'DELETE', '/minecraft/profile/capes/active'),
 };
 
 /** Adds a texture PNG to an upload form as `file`. */

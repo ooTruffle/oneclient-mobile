@@ -7,7 +7,7 @@ import { tapSelect } from '@/lib/haptics';
 import type { Wardrobe } from '@/state/wardrobe';
 import { Button, Card, ripple, Row, SectionHeader } from '@/ui/components';
 import { makeStyles, radius, spacing, type, useTheme } from '@/ui/theme';
-import { RenameDialog, SkinRender, Tag, useRunner } from './common';
+import { RenameDialog, SkinRender, Tag, type Runner } from './common';
 
 /** The front of a Mojang cape: the 10×16 pixel area at (1, 1) of its 64×32 texture. */
 function CapeFront({ url, scale }: { url: string; scale: number }) {
@@ -22,10 +22,10 @@ function CapeFront({ url, scale }: { url: string; scale: number }) {
   );
 }
 
-export function SkinsTab({ w }: { w: Wardrobe }) {
+export function SkinsTab({ w, runner }: { w: Wardrobe; runner: Runner }) {
   const c = useTheme();
   const styles = useStyles();
-  const { busy, run } = useRunner();
+  const { busy, run } = runner;
   const [renaming, setRenaming] = useState<LibrarySkin | null>(null);
 
   const skins = w.library?.skins ?? [];
@@ -36,7 +36,7 @@ export function SkinsTab({ w }: { w: Wardrobe }) {
 
   const wear = (s: LibrarySkin) => {
     tapSelect();
-    void run(`wear:${s.id}`, () => w.wearSkin(s), "Couldn't change your skin");
+    void run(`skin-wear:${s.id}`, () => w.wearSkin(s), "Couldn't change your skin");
   };
 
   const menu = (s: LibrarySkin) =>
@@ -46,11 +46,11 @@ export function SkinsTab({ w }: { w: Wardrobe }) {
       {
         text: s.model === 'slim' ? 'Use wide arms (Steve)' : 'Use slim arms (Alex)',
         onPress: () =>
-          void run(`model:${s.id}`, () => w.updateSkin(s, { model: s.model === 'slim' ? 'classic' : 'slim' })),
+          void run(`skin-model:${s.id}`, () => w.updateSkin(s, { model: s.model === 'slim' ? 'classic' : 'slim' })),
       },
       {
         text: s.favorite ? 'Remove from favourites' : 'Add to favourites',
-        onPress: () => void run(`fav:${s.id}`, () => w.updateSkin(s, { favorite: !s.favorite })),
+        onPress: () => void run(`skin-fav:${s.id}`, () => w.updateSkin(s, { favorite: !s.favorite })),
       },
       {
         text: 'Delete',
@@ -58,7 +58,7 @@ export function SkinsTab({ w }: { w: Wardrobe }) {
         onPress: () =>
           alert(`Delete ${s.name}?`, "Outfits that use it will be left without a skin. The skin you're wearing doesn't change.", [
             { text: 'Cancel', style: 'cancel' },
-            { text: 'Delete', style: 'destructive', onPress: () => void run(`del:${s.id}`, () => w.deleteSkin(s)) },
+            { text: 'Delete', style: 'destructive', onPress: () => void run(`skin-del:${s.id}`, () => w.deleteSkin(s)) },
           ]),
       },
       { text: 'Cancel', style: 'cancel' },
@@ -103,7 +103,7 @@ export function SkinsTab({ w }: { w: Wardrobe }) {
         <View style={styles.grid}>
           {sorted.map((s) => {
             const active = s.hash === wornHash;
-            const working = busy?.endsWith(`:${s.id}`);
+            const working = busy?.startsWith('skin-') && busy.endsWith(`:${s.id}`);
             return (
               <Pressable
                 key={s.id}

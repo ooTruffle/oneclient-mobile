@@ -88,10 +88,24 @@ export async function writeCache(account: string, key: string, value: unknown): 
 
 /** Deletes everything cached for an account (on sign-out). */
 export async function clearCache(account: string): Promise<void> {
+  cancelCacheWrites(account);
   try {
     await getBackend().removeWithPrefix(`${slot(account)}.`);
   } catch {
     // Nothing more to do; the OS clears its cache folder eventually.
+  }
+}
+
+/**
+ * Drops saves that haven't been written yet, for one key or the whole account.
+ * Call when what they'd read stops belonging to that account.
+ */
+export function cancelCacheWrites(account: string, key?: string) {
+  const prefix = key === undefined ? `${slot(account)}.` : null;
+  for (const [id, timer] of timers) {
+    if (prefix !== null ? !id.startsWith(prefix) : id !== fileName(account, key!)) continue;
+    clearTimeout(timer);
+    timers.delete(id);
   }
 }
 

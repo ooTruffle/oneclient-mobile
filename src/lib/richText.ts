@@ -60,18 +60,45 @@ function minecraftRuns(text: string): { text: string; style: Style }[] {
   return runs;
 }
 
-// Ends before trailing punctuation, so "see https://x.com." doesn't swallow the dot.
-const LINK = /\b(?:https?:\/\/|www\.)[^\s<>]*[^\s<>.,;:!?)\]'"]/gi;
+const LINK = /\b(?:https?:\/\/|www\.)[^\s<>]+/gi;
+
+/**
+ * Drops what follows a link rather than belonging to it: "see https://x.com."
+ * and "**https://x.com**". A closing bracket stays if the link opened it, as in
+ * ".../wiki/Foo_(bar)". Null if nothing but the prefix is left.
+ */
+function trimLink(raw: string): string | null {
+  let end = raw.length;
+  for (; end > 0; end--) {
+    const last = raw[end - 1];
+    if (last === ')') {
+      const link = raw.slice(0, end);
+      if (link.split(')').length <= link.split('(').length) break;
+    } else if (!'.,;:!?]\'"*_~`'.includes(last)) break;
+  }
+  const link = raw.slice(0, end);
+  return /^(?:https?:\/\/|www\.)./i.test(link) ? link : null;
+}
+
+/** Marks that can wrap a whole link, longest first. */
+const LINK_MARKS: [string, Style][] = [
+  ['**', { bold: true }],
+  ['~~', { strike: true }],
+  ['*', { italic: true }],
+  ['_', { italic: true }],
+  ['`', { code: true }],
+];
 
 /** Address to open for a link as written (www.x.com → https://www.x.com). */
 export function linkTarget(raw: string): string {
   return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
 }
 
-// One markdown piece at a time, earliest first. The underscore form needs a
-// non-word character (or the start) before it so snake_case names stay intact.
+// One markdown piece at a time, earliest first. Single * and _ need
+// a non-word character (or the start or end) outside them, so 2*3*4 and
+// snake_case stay intact.
 const MARKDOWN =
-  /(\*\*([^*\n]+?)\*\*)|(~~([^~\n]+?)~~)|(`([^`\n]+?)`)|(\*([^*\s](?:[^*\n]*?[^*\s])?)\*)|((^|[^\w])_([^_\s](?:[^_\n]*?[^_\s])?)_(?!\w))/;
+  /(\*\*([^*\n]+?)\*\*)|(~~([^~\n]+?)~~)|(`([^`\n]+?)`)|((^|[^\w*])\*([^*\s](?:[^*\n]*?[^*\s])?)\*(?![\w*]))|((^|[^\w])_([^_\s](?:[^_\n]*?[^_\s])?)_(?!\w))/;
 
 function markdown(text: string, base: Style, out: Span[]) {
   let rest = text;
@@ -87,11 +114,10 @@ function markdown(text: string, base: Style, out: Span[]) {
     if (m[1]) [inner, style] = [m[2], { ...base, bold: true }];
     else if (m[3]) [inner, style] = [m[4], { ...base, strike: true }];
     else if (m[5]) [inner, style] = [m[6], { ...base, code: true }];
-    else if (m[7]) [inner, style] = [m[8], { ...base, italic: true }];
     else {
-      // Keep the character before the underscore as plain text.
-      start += m[10].length;
-      [inner, style] = [m[11], { ...base, italic: true }];
+      // Keep the character before the mark as plain text.
+      start += (m[7] ? m[8] : m[11]).length;
+      [inner, style] = [m[7] ? m[9] : m[12], { ...base, italic: true }];
     }
     if (start > 0) out.push({ text: rest.slice(0, start), ...base });
     out.push({ text: inner, ...style });
@@ -104,10 +130,18 @@ export function parseRichText(text: string): Span[] {
   const spans: Span[] = [];
   for (const run of minecraftRuns(text)) {
     let at = 0;
-    for (const link of run.text.matchAll(LINK)) {
-      if (link.index! > at) markdown(run.text.slice(at, link.index), run.style, spans);
-      spans.push({ text: link[0], ...run.style, url: linkTarget(link[0]) });
-      at = link.index! + link[0].length;
+    for (const found of run.text.matchAll(LINK)) {
+      const link = trimLink(found[0]);
+      if (!link) continue;
+      let before = run.text.slice(at, found.index);
+      at = found.index! + link.length;
+      const mark = LINK_MARKS.find(([m]) => before.endsWith(m) && run.text.startsWith(m, at));
+      if (mark) {
+        before = before.slice(0, -mark[0].length);
+        at += mark[0].length;
+      }
+      if (before) markdown(before, run.style, spans);
+      spans.push({ text: link, ...run.style, ...mark?.[1], url: linkTarget(link) });
     }
     if (at < run.text.length) markdown(run.text.slice(at), run.style, spans);
   }

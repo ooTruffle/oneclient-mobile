@@ -195,8 +195,87 @@ function unzip(bytes) {
 function inflate(method, data) {
   if (method === 0) return Promise.resolve(data);
   if (method !== 8) return Promise.reject(new Error("zip method " + method));
-  var stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-  return new Response(stream).arrayBuffer().then(function (b) { return new Uint8Array(b); });
+  return Promise.resolve(inflateRaw(data));
+}
+// Our own DEFLATE (RFC 1951): DecompressionStream needs iOS 16.4 or a recent Android WebView.
+var LEN_BASE = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258];
+var LEN_BITS = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];
+var DIST_BASE = [1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577];
+var CODE_ORDER = [16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];
+function huffman(lengths) {
+  var count = new Array(16).fill(0), offs = [0, 0], symbols = [], i;
+  for (i = 0; i < lengths.length; i++) count[lengths[i]]++;
+  count[0] = 0;
+  for (i = 1; i < 15; i++) offs[i + 1] = offs[i] + count[i];
+  for (i = 0; i < lengths.length; i++) if (lengths[i]) symbols[offs[lengths[i]]++] = i;
+  return { count: count, symbols: symbols };
+}
+function inflateRaw(src) {
+  var pos = 0, bit = 0, out = new Uint8Array(Math.max(1024, src.length * 4)), n = 0;
+  function bits(k) {
+    var v = 0;
+    for (var i = 0; i < k; i++) {
+      if (pos >= src.length) throw new Error("zip data cut short");
+      v |= ((src[pos] >> bit) & 1) << i;
+      if (++bit === 8) { bit = 0; pos++; }
+    }
+    return v;
+  }
+  function room(k) {
+    if (n + k <= out.length) return;
+    var bigger = new Uint8Array(Math.max(out.length * 2, n + k)); bigger.set(out); out = bigger;
+  }
+  function symbol(h) {
+    var code = 0, first = 0, index = 0;
+    for (var len = 1; len < 16; len++) {
+      code |= bits(1);
+      var c = h.count[len];
+      if (code - c < first) return h.symbols[index + code - first];
+      index += c; first = (first + c) << 1; code <<= 1;
+    }
+    throw new Error("bad zip data");
+  }
+  var last, i;
+  do {
+    last = bits(1);
+    var type = bits(2);
+    if (type === 3) throw new Error("bad zip data");
+    if (type === 0) {
+      if (bit) { bit = 0; pos++; }
+      var size = src[pos] | (src[pos + 1] << 8); pos += 4;
+      if (!(pos + size <= src.length)) throw new Error("zip data cut short");
+      room(size); out.set(src.subarray(pos, pos + size), n); n += size; pos += size;
+      continue;
+    }
+    var lengths = [], lit, dist;
+    if (type === 1) {
+      for (i = 0; i < 288; i++) lengths.push(i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8);
+      lit = huffman(lengths); dist = huffman(new Array(30).fill(5));
+    } else {
+      var nl = bits(5) + 257, nd = bits(5) + 1, nc = bits(4) + 4, cl = new Array(19).fill(0);
+      for (i = 0; i < nc; i++) cl[CODE_ORDER[i]] = bits(3);
+      var ch = huffman(cl);
+      while (lengths.length < nl + nd) {
+        var s = symbol(ch), prev = 0, times = 1;
+        if (s < 16) prev = s;
+        else if (s === 16) { prev = lengths[lengths.length - 1]; times = 3 + bits(2); }
+        else times = s === 17 ? 3 + bits(3) : 11 + bits(7);
+        while (times--) lengths.push(prev);
+      }
+      lit = huffman(lengths.slice(0, nl)); dist = huffman(lengths.slice(nl, nl + nd));
+    }
+    for (;;) {
+      var sym = symbol(lit);
+      if (sym === 256) break;
+      if (sym < 256) { room(1); out[n++] = sym; continue; }
+      var len = LEN_BASE[sym - 257] + bits(LEN_BITS[sym - 257]), ds = symbol(dist);
+      var back = DIST_BASE[ds] + bits(ds < 2 ? 0 : (ds >> 1) - 1);
+      if (!(back <= n)) throw new Error("bad zip data");
+      room(len);
+      for (i = 0; i < len; i++, n++) out[n] = out[n - back];
+    }
+  } while (!last);
+  return out.slice(0, n);
 }
 function b64bytes(b64) { var s = atob(b64), o = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) o[i] = s.charCodeAt(i); return o; }
 function loadImage(src) {
@@ -349,11 +428,16 @@ function handle(msg) {
       if (skinId !== id) return;
       player = playerMesh(img, !!msg.slim, img.naturalHeight === 32);
       redraw(); pump();
-    }, function () { send({ type: "failed", key: "skin", error: "skin" }); });
+    }, function () {
+      if (skinId !== id) return;
+      skinId = null; // so sending it again retries
+      send({ type: "failed", key: "skin", error: "skin" });
+    });
   } else if (msg.type === "item") {
     if (items.has(msg.key)) return;
     kinds.set(msg.key, msg.kind);
-    buildItem(msg).then(function (mesh) { items.set(msg.key, mesh); redraw(); pump(); },
+    // Inside then, so an error thrown straight away is reported too.
+    Promise.resolve(msg).then(buildItem).then(function (mesh) { items.set(msg.key, mesh); redraw(); pump(); },
       function (e) { failed.add(msg.key); send({ type: "failed", key: msg.key, error: String(e && e.message || e) }); pump(); });
   } else if (msg.type === "show") {
     shown = msg.keys || []; redraw();

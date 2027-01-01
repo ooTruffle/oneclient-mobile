@@ -8,7 +8,7 @@ import { cosmeticPictures, skinId, useCosmeticPictures } from '@/render/cosmetic
 import type { Wardrobe } from '@/state/wardrobe';
 import { Card, EmptyState, ripple, Row, SectionHeader } from '@/ui/components';
 import { makeStyles, radius, spacing, type, useTheme } from '@/ui/theme';
-import { Tag, timeLeft, useRunner } from './common';
+import { Tag, timeLeft, type Runner } from './common';
 import { WardrobePreview, type RenderItem } from './WardrobePreview';
 
 const TYPE_ORDER: CosmeticType[] = [
@@ -50,10 +50,10 @@ const SLOT_LABEL: Partial<Record<BodySlot, string>> = {
 };
 const slotLabel = (slot: BodySlot) => SLOT_LABEL[slot] ?? slot.replace(/_/g, ' ');
 
-export function CosmeticsTab({ w }: { w: Wardrobe }) {
+export function CosmeticsTab({ w, runner }: { w: Wardrobe; runner: Runner }) {
   const c = useTheme();
   const styles = useStyles();
-  const { busy, run } = useRunner();
+  const { busy, run } = runner;
   useCosmeticPictures();
 
   const owned = w.cosmetics;
@@ -65,7 +65,9 @@ export function CosmeticsTab({ w }: { w: Wardrobe }) {
   const slotOf = (variantId: number) =>
     (Object.entries(equipped) as [BodySlot, number][]).find(([, id]) => id === variantId)?.[0] ?? null;
   const expiresAt = (cos: Cosmetic) =>
-    owned.expiring[String(cos.id)] ?? cos.variants.map((v) => owned.expiring[String(v.id)]).find(Boolean);
+    // A grouped cosmetic's own id is a group id, which can match an unrelated cosmetic's.
+    (cos.grouped ? undefined : owned.expiring[String(cos.id)]) ??
+    cos.variants.map((v) => owned.expiring[String(v.id)]).find(Boolean);
 
   // Variants made for one arm width: offer the ones that match the skin being worn.
   const skinModel = w.look?.model === 'slim' ? 'slim' : 'wide';

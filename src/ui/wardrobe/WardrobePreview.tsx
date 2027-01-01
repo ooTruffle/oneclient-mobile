@@ -2,7 +2,7 @@
 // which also renders the Cosmetics tab's pictures on that skin.
 
 import { useEffect, useRef, useState } from 'react';
-import { Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { cosmeticPictures, loadCosmeticFile, skinId } from '@/render/cosmetics';
 import { RenderHost, type RenderHostHandle } from '@/render/RenderHost';
 import { makeStyles, radius, spacing, type } from '@/ui/theme';
@@ -30,6 +30,9 @@ export function WardrobePreview({
   const styles = useStyles();
   const host = useRef<RenderHostHandle>(null);
   const [ready, setReady] = useState(false);
+  // A download failed: offer a retry, which sends whatever is missing again.
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   // What this page has been sent; a new page (remount) starts empty.
   const sent = useRef(new Set<string>());
   const asked = useRef(new Set<string>());
@@ -42,7 +45,9 @@ export function WardrobePreview({
       setReady(true);
     } else if (m.type === 'thumb' && typeof m.key === 'string' && typeof m.url === 'string' && typeof m.skin === 'string') {
       cosmeticPictures.set(m.skin, m.key, m.url);
-    } else if (m.type === 'failed' && typeof m.key === 'string' && m.key !== 'skin') {
+    } else if (m.type === 'failed' && m.key === 'skin') {
+      setFailed(true);
+    } else if (m.type === 'failed' && typeof m.key === 'string') {
       console.warn(`[wardrobe] couldn't draw cosmetic ${m.key}: ${String(m.error)}`);
       cosmeticPictures.fail(m.key);
     }
@@ -52,7 +57,7 @@ export function WardrobePreview({
     if (!ready) return;
     host.current?.post({ type: 'skin', hash: skinHash, slim });
     asked.current.clear();
-  }, [ready, skinHash, slim]);
+  }, [ready, skinHash, slim, attempt]);
 
   const send = (item: RenderItem) => {
     if (sent.current.has(item.key)) return;
@@ -61,6 +66,7 @@ export function WardrobePreview({
       (file) => host.current?.post({ type: 'item', key: item.key, kind: item.kind, ...file }),
       (err) => {
         sent.current.delete(item.key);
+        setFailed(true);
         console.warn(`[wardrobe] couldn't download cosmetic ${item.key}`, err);
       },
     );
@@ -72,7 +78,7 @@ export function WardrobePreview({
     equipped.forEach(send);
     host.current?.post({ type: 'show', keys: equipped.map((i) => i.key) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, equippedKeys]);
+  }, [ready, equippedKeys, attempt]);
 
   const pictureKeys = pictures.map((i) => i.key).join(',');
   useEffect(() => {
@@ -84,14 +90,27 @@ export function WardrobePreview({
       host.current?.post({ type: 'thumb', key: item.key });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, pictureKeys, skin]);
+  }, [ready, pictureKeys, skin, attempt]);
 
   return (
     <View style={styles.box}>
       <RenderHost ref={host} onMessage={onMessage} style={styles.canvas} />
-      <Text style={styles.hint} pointerEvents="none">
-        Drag to turn
-      </Text>
+      {failed ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            setFailed(false);
+            setAttempt((a) => a + 1);
+          }}
+          style={styles.retry}
+        >
+          <Text style={styles.retryText}>Couldn't load everything. Tap to retry.</Text>
+        </Pressable>
+      ) : (
+        <Text style={styles.hint} pointerEvents="none">
+          Drag to turn
+        </Text>
+      )}
     </View>
   );
 }
@@ -106,5 +125,7 @@ const useStyles = makeStyles((c) => ({
     overflow: 'hidden',
   },
   canvas: { flex: 1 },
+  retry: { position: 'absolute', bottom: 0, left: 0, right: 0, padding: spacing.md, backgroundColor: c.errorContainer },
+  retryText: { color: c.onErrorContainer, ...type.labelLarge, textAlign: 'center' },
   hint: { position: 'absolute', bottom: spacing.sm, alignSelf: 'center', color: c.onSurfaceVariant, ...type.labelSmall },
 }));

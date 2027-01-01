@@ -27,7 +27,7 @@ import type {
   PlayerStatus,
   WorldInvite,
 } from '@/api/types';
-import { readCache, writeCacheSoon } from '@/lib/cache';
+import { cancelCacheWrites, readCache, writeCacheSoon } from '@/lib/cache';
 import { AccountChangedError, errorMessage } from '@/lib/http';
 import { setActiveChat } from '@/notifications';
 import { useAuth } from './auth';
@@ -582,6 +582,8 @@ export function SocialProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     // Signed out, or switched to another account: nothing of the old one may show.
     if (shownAccount.current !== (account?.id ?? null)) {
+      // A save still waiting would read the new account's state.
+      if (shownAccount.current) cancelCacheWrites(shownAccount.current);
       shownAccount.current = account?.id ?? null;
       plusSocket.stop();
       outbox.clear();
@@ -673,6 +675,7 @@ export function SocialProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (shownIdentity.current === identity.actAs) return;
     shownIdentity.current = identity.actAs;
+    if (account) cancelCacheWrites(account.id, SNAPSHOT_KEY);
     otherIdentityGroups.current.clear();
     scannedReplies.current.clear();
     activeGroupRef.current = null;

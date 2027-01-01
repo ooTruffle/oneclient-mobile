@@ -5,6 +5,7 @@ import { ErrorBanner, Segmented } from '@/ui/components';
 import { spacing, useTheme } from '@/ui/theme';
 import { CosmeticsTab } from '@/ui/wardrobe/CosmeticsTab';
 import { OutfitsTab } from '@/ui/wardrobe/OutfitsTab';
+import { useRunner } from '@/ui/wardrobe/common';
 import { SkinsTab } from '@/ui/wardrobe/SkinsTab';
 
 type Tab = 'outfits' | 'skins' | 'cosmetics';
@@ -12,6 +13,7 @@ type Tab = 'outfits' | 'skins' | 'cosmetics';
 export default function WardrobeScreen() {
   const c = useTheme();
   const w = useWardrobe();
+  const runner = useRunner();
   const [tab, setTab] = useState<Tab>('outfits');
 
   return (
@@ -33,9 +35,9 @@ export default function WardrobeScreen() {
         />
       </View>
       {!!w.error && <ErrorBanner message={w.error} onRetry={() => void w.reload()} />}
-      {tab === 'outfits' && <OutfitsTab w={w} />}
-      {tab === 'skins' && <SkinsTab w={w} />}
-      {tab === 'cosmetics' && <CosmeticsTab w={w} />}
+      {tab === 'outfits' && <OutfitsTab w={w} runner={runner} />}
+      {tab === 'skins' && <SkinsTab w={w} runner={runner} />}
+      {tab === 'cosmetics' && <CosmeticsTab w={w} runner={runner} />}
     </ScrollView>
   );
 }
